@@ -1,0 +1,58 @@
+resources:
+  jobs:
+    var_forecast:
+      name: "[${bundle.target}] risk-platform-var-forecast"
+      tags:
+        project: derivatives-risk-platform
+      max_concurrent_runs: 1
+      schedule:
+        # Train weekly on Monday morning: a fresh week of actuals is available; model is ready for the week
+        quartz_cron_expression: "0 0 7 ? * MON"
+        timezone_id: America/New_York
+        pause_status: ${var.daily_schedule_status}
+      tasks:
+        - task_key: train_var_forecast
+          notebook_task:
+            notebook_path: /Users/brian.mcconnell@databricks.com/PublicDemos/derivatives-risk-platform/src/notebooks/16_var_forecast_automl
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              horizon_days: "10"
+          timeout_seconds: 5400
+          # packages installed via %pip install in the notebook itself
+
+    var_monitor:
+      name: "[${bundle.target}] risk-platform-var-monitor"
+      tags:
+        project: derivatives-risk-platform
+      max_concurrent_runs: 1
+      schedule:
+        # Monitor weekly on Wednesday: gives 2 days of actuals since the Monday retrain to score
+        quartz_cron_expression: "0 0 7 ? * WED"
+        timezone_id: America/New_York
+        pause_status: ${var.daily_schedule_status}
+      tasks:
+        - task_key: monitor_var_forecast
+          spark_python_task:
+            python_file: ../../src/jobs/run_step.py
+            parameters:
+              - "--step"
+              - "17_var_forecast_monitor.py"
+              - "--param"
+              - "catalog=${var.catalog}"
+              - "--param"
+              - "schema=${var.schema}"
+              - "--param"
+              - "eval_days=21"
+              - "--param"
+              - "max_degradation=0.10"
+          environment_key: forecast
+          timeout_seconds: 5400
+      environments:
+        - environment_key: forecast
+          spec:
+            environment_version: "6"
+            dependencies:
+              - prophet>=1.1
+              - pmdarima>=2.0
+              - mlflow>=2.14
